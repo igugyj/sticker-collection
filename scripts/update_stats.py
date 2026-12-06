@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 # scripts/update_stats.py
 
+import json
 import os
 import re
 from pathlib import Path
 
 LIB_ROOT = Path("lib")
 README_PATH = Path("README.md")
+INDEX_PATH = Path("index.json")
 START_MARK = "<!-- stats_start -->"
 END_MARK = "<!-- stats_end -->"
 
@@ -14,29 +16,58 @@ END_MARK = "<!-- stats_end -->"
 COLS = 5  # 表格每行的列数
 USE_DETAILS = True  # 是否使用折叠块包裹表格
 SUMMARY_TEXT = "Click to expand folder statistics"  # 折叠摘要文字
-ignore_extensions = ['.html', '.psd',".txt",".md",".url"]
+ignore_extensions = ['.html', '.psd', ".txt", ".md", ".url"]
+# 只把图片扩展名收录进 index.json
+image_extensions = {'.gif', '.png', '.jpg', '.jpeg', '.webp', '.bmp', '.svg'}
+
+
+def write_index(folder_files):
+    """把 (folder_name, [rel_path, ...]) 列表写成根目录的 index.json。"""
+    data = {
+        "total": sum(len(files) for _, files in folder_files),
+        "folders": [
+            {"name": name, "count": len(files), "files": files}
+            for name, files in folder_files
+        ],
+    }
+    new_str = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+    if INDEX_PATH.exists() and INDEX_PATH.read_text(encoding="utf-8") == new_str:
+        print("No changes in index.json, skipping update.")
+        return
+    INDEX_PATH.write_text(new_str, encoding="utf-8")
+    print(f"index.json written ({data['total']} files).")
+
 
 def main():
     if not LIB_ROOT.exists():
         print("lib directory not found, skipping.")
         return
 
-    # 统计子文件夹及其文件数量
+    # 统计子文件夹及其文件数量，同时收集图片相对路径
     folders = []
+    folder_files = []  # [(folder_name, [relative_path, ...]), ...]
     total_files = 0
     for item in sorted(LIB_ROOT.iterdir()):
         if item.is_dir():
-            file_count = sum(
-                1
+            entries = sorted(
+                f
                 for f in item.iterdir()
                 if f.is_file()
-                and not (
-                    f.name.startswith('.preview')  # 忽略 .preview 开头的文件
-                    or f.suffix.lower() in ignore_extensions  # 忽略指定扩展名的文件
-                )
+                and not f.name.startswith('.preview')  # 忽略 .preview 开头的文件
+                and f.suffix.lower() not in ignore_extensions  # 忽略指定扩展名
             )
+            file_count = len(entries)
             folders.append((item.name, file_count))
             total_files += file_count
+
+            # 相对仓库根目录的路径，例如 "lib/xxx/a.gif"
+            image_paths = [
+                f.as_posix() for f in entries if f.suffix.lower() in image_extensions
+            ]
+            folder_files.append((item.name, image_paths))
+
+    # 先写索引，再处理 README（避免后续提前 return 导致索引不更新）
+    write_index(folder_files)
 
     # 生成总文件数字符串
     total_line = f"**Total: {total_files} files**"
